@@ -9,10 +9,12 @@ import { modelScopeTokenStorePath } from "@/lib/modelscope-token-store";
 let root: string;
 const previousRoot = process.env.LOCAL_DATASET_ROOT;
 const previousToken = process.env.MODELSCOPE_API_TOKEN;
+const previousCredentialsPath = process.env.MODELSCOPE_CREDENTIALS_PATH;
 
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "modelscope-account-route-"));
   process.env.LOCAL_DATASET_ROOT = root;
+  process.env.MODELSCOPE_CREDENTIALS_PATH = path.join(root, "modelscope-cache");
   delete process.env.MODELSCOPE_API_TOKEN;
 });
 
@@ -21,6 +23,9 @@ afterEach(async () => {
   else process.env.LOCAL_DATASET_ROOT = previousRoot;
   if (previousToken === undefined) delete process.env.MODELSCOPE_API_TOKEN;
   else process.env.MODELSCOPE_API_TOKEN = previousToken;
+  if (previousCredentialsPath === undefined)
+    delete process.env.MODELSCOPE_CREDENTIALS_PATH;
+  else process.env.MODELSCOPE_CREDENTIALS_PATH = previousCredentialsPath;
   await fs.rm(root, { recursive: true, force: true });
 });
 

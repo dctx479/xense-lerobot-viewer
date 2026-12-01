@@ -1,6 +1,6 @@
 export type ModelScopeAccount = {
   tokenPresent: boolean;
-  source: "viewer" | "environment" | "none";
+  source: "viewer" | "environment" | "cache" | "none";
   saved?: boolean;
 };
 
@@ -21,7 +21,10 @@ function accountFromPayload(
   const source = payload.source;
   return {
     tokenPresent: payload.tokenPresent === true,
-    source: source === "viewer" || source === "environment" ? source : "none",
+    source:
+      source === "viewer" || source === "environment" || source === "cache"
+        ? source
+        : "none",
     saved: payload.saved === true,
   };
 }

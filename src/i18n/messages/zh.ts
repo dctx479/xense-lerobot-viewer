@@ -589,6 +589,8 @@ export const zh: Record<MessageKey, string> = {
   "player.noVideoTag": "你的浏览器不支持 video 标签。",
   "player.decodingVideoFrame": "正在解码画面",
   "player.loadingVideoFrame": "正在读取视频",
+  "player.codecUnknown": "编码未知",
+  "player.resolutionUnknown": "分辨率未知",
   "player.smoothPlayback": "流畅播放（原画质）",
   "player.originalPlayback": "原始播放",
   "player.compatibilityActive": "流畅模式已启用",

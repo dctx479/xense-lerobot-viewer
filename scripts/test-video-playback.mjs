@@ -1,4 +1,4 @@
-// Real Chromium/H.264 regression checks for media events crossing React commits.
+// Real Chromium H.264/HEVC regression checks for playback and decoder fallback.
 // Run with `bun run test:video-playback`; requires ffmpeg and Chrome/Chromium.
 // Set VIDEO_PLAYBACK_STRESS=1 for continuous eight-camera playback under load.
 // VIDEO_PLAYBACK_DATASET may point to a TacCap v3 dataset with eight camera MP4s.
@@ -134,7 +134,8 @@ try {
     };
     const videos = Array.from({length:cameras},(_,i)=>({
       filename:${JSON.stringify(cameraNames)}[i]??('camera_'+i),
-      url:(params.has('hevc')?${JSON.stringify("/api/local-datasets/" + encodeLocalDatasetPath(temp) + "/compat.mp4")}:${JSON.stringify(fixtureUrls)}[i % 8])+(params.has('prepare-delay')?'?prepare_delay=1':''),
+      url:(params.has('hevc')?${JSON.stringify("/api/local-datasets/" + encodeLocalDatasetPath(temp) + "/compat.mp4")}:${JSON.stringify(fixtureUrls)}[i % 8])+(params.has('prepare-delay')?'?prepare_delay=1':'')+(params.has('prepare-fail')?(params.has('prepare-delay')?'&':'?')+'prepare_fail=1':''),
+      ...(params.has('codec')?{codec:params.get('codec')}:{}),
       ...(segmented?{isSegmented:true,segmentStart:1,segmentEnd:55}:{})
     }));
     function Controls() {
@@ -153,6 +154,7 @@ try {
         }
       };
       window.seekPaused=time=>controls.seek(time);
+      window.seekWhilePlaying=time=>controls.seek(time);
       return null;
     }
     function EpisodesFixture() {
@@ -230,6 +232,7 @@ try {
      @source "../src/components/playback-bar.tsx";`,
     { from: path.join(temp, "styles.css") },
   );
+  const failedPreparations = new Set();
   server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -252,6 +255,12 @@ try {
       if (url.pathname.startsWith("/api/local-datasets/")) {
         if (req.method === "HEAD" && url.searchParams.has("prepare_delay"))
           await Bun.sleep(500);
+        if (req.method === "HEAD" && url.searchParams.has("prepare_fail")) {
+          if (!failedPreparations.has(url.pathname)) {
+            failedPreparations.add(url.pathname);
+            return new Response(null, { status: 503 });
+          }
+        }
         const segments = url.pathname
           .slice("/api/local-datasets/".length)
           .split("/")
@@ -271,8 +280,13 @@ try {
         <link rel="stylesheet" href="/styles.css">
         <style>body{background:#172033}</style>
         <div id="root"></div><script>
-          window.metrics={seeks:[],loads:0,phases:[],errors:[]};
+          window.metrics={seeks:[],loads:0,phases:[],errors:[],nativeHevcFailures:0,preparations:0};
           window.seekDetails=[];
+          const fetchOriginal=window.fetch;
+          window.fetch=(url,options)=>{
+            if(options?.method==='HEAD'&&String(url).includes('compat=lossless-h264'))metrics.preparations++;
+            return fetchOriginal(url,options);
+          };
           if(new URLSearchParams(location.search).has('delayed')) {
             // Simulate a covered video's compositor callback being withheld,
             // with data becoming usable after the initial RAF/media events.
@@ -294,7 +308,21 @@ try {
           Object.defineProperty(proto,'currentTime',{configurable:true,
             get(){return current.get.call(this)},
             set(value){metrics.seeks.push(value);seekDetails.push({target:value,before:current.get.call(this),paused:this.paused,ended:this.ended,playing:window.replayPlaying});current.set.call(this,value)}});
-          const load=proto.load; proto.load=function(){metrics.loads++;return load.call(this)};
+          const load=proto.load; proto.load=function(){
+            metrics.loads++;
+            if(new URLSearchParams(location.search).has('unsupported-hevc')
+              &&this.src.includes('/compat.mp4')&&!this.src.includes('compat=lossless-h264')) {
+              // Force native HEVC rejection even on a machine with an HEVC
+              // decoder. The fallback still transcodes and decodes a real file.
+              const source=this.src;
+              Object.defineProperty(this,'error',{configurable:true,value:{code:new URLSearchParams(location.search).has('decode-error')?3:4}});
+              metrics.nativeHevcFailures++;
+              queueMicrotask(()=>{if(this.src===source)this.dispatchEvent(new Event('error'))});
+              return;
+            }
+            if(Object.hasOwn(this,'error'))delete this.error;
+            return load.call(this);
+          };
           new MutationObserver(records=>{for(const r of records){
             metrics.phases.push([r.oldValue,r.target.dataset.videoFrameState]);
           }}).observe(document,{subtree:true,attributes:true,attributeOldValue:true,
@@ -596,10 +624,10 @@ try {
       sessionId,
     );
     await until(
-      `window.fixtureId===${JSON.stringify(query)} && !!document.querySelector('[data-video-compatibility=original]')`,
+      `window.fixtureId===${JSON.stringify(query)} && document.querySelectorAll('video').length===8 && !!document.querySelector('[data-video-compatibility]')`,
     );
     await evaluate(
-      `window.compatNodes=[...document.querySelectorAll('video')];document.querySelector('[data-video-compatibility=original]').click()`,
+      `window.compatNodes=[...document.querySelectorAll('video')];document.querySelector('[data-video-compatibility=original]')?.click()`,
     );
     await until(
       `!!document.querySelector('[data-video-compatibility=compatible]') && ${ready}`,
@@ -617,6 +645,84 @@ try {
     );
     console.log(
       "HEVC compatibility: retained first frames, cancellation, all-camera source switch and episode-local seek passed",
+    );
+    for (const [mode, cameras, codec] of [
+      ["episodes", 1, "h265"],
+      ["replay", 2, "hvc1.1.6.L93.B0"],
+      ["episodes", 2, undefined],
+    ]) {
+      const query = `?${mode}&cameras=${cameras}&hevc=1&unsupported-hevc=1${codec ? "&codec=" + codec : "&decode-error=1"}`;
+      await call(
+        "Page.navigate",
+        { url: server.url.toString() + query },
+        sessionId,
+      );
+      await until(
+        `window.fixtureId===${JSON.stringify(query)} && !!document.querySelector('[data-video-compatibility=compatible]') && ${ready}`,
+      );
+      assert.equal(
+        await evaluate(
+          `metrics.nativeHevcFailures>0 && metrics.preparations===${cameras} && [...document.querySelectorAll('video')].every(v=>new URL(v.src).searchParams.get('compat')==='lossless-h264')`,
+        ),
+        true,
+        `${mode}: HEVC falls back automatically with ${cameras} camera(s)`,
+      );
+      await evaluate("window.seekPaused(2.5)");
+      await until(
+        `${ready}&&[...document.querySelectorAll('video')].every(v=>!v.seeking&&Math.abs(v.currentTime-2.5)<.15)`,
+      );
+      if (mode === "episodes") {
+        await evaluate("document.querySelector('button[title^=Play]').click()");
+        await until(mediaPaused(false));
+        await until("document.querySelector('video').currentTime>2.7");
+      } else {
+        await evaluate("window.toggle()");
+        await until(mediaPaused(false));
+        await until("document.querySelector('video').currentTime>2.7");
+      }
+      console.log(
+        `HEVC automatic fallback: ${mode}, ${cameras} camera(s), ${codec ?? "unknown codec"}, seek and playback passed`,
+      );
+    }
+
+    for (const failure of ["cancel", "error"]) {
+      const query = `?episodes&cameras=1&hevc=1&unsupported-hevc=1&prepare-delay=1${failure === "error" ? "&prepare-fail=1" : ""}`;
+      await call(
+        "Page.navigate",
+        { url: server.url.toString() + query },
+        sessionId,
+      );
+      await until(
+        `window.fixtureId===${JSON.stringify(query)} && !!document.querySelector('[data-video-compatibility=preparing]')`,
+      );
+      if (failure === "cancel") {
+        await evaluate(
+          "document.querySelector('[data-video-compatibility=preparing]').click()",
+        );
+        await until(
+          "!!document.querySelector('[data-video-compatibility=original]')",
+        );
+      } else {
+        await until(
+          "!!document.querySelector('[data-video-compatibility=error]')",
+        );
+      }
+      const attempts = await evaluate("metrics.preparations");
+      await Bun.sleep(650);
+      assert.equal(
+        await evaluate("metrics.preparations"),
+        attempts,
+        "automatic fallback must not loop after cancellation or failure",
+      );
+      await evaluate(
+        "document.querySelector('[data-video-compatibility]').click()",
+      );
+      await until(
+        `!!document.querySelector('[data-video-compatibility=compatible]') && ${ready}`,
+      );
+    }
+    console.log(
+      "HEVC automatic fallback: cancellation, preparation failure and explicit retry passed",
     );
   }
   if (!process.env.VIDEO_PLAYBACK_STRESS) {
@@ -680,7 +786,7 @@ try {
       ),
     );
     await evaluate(
-      "for(const v of document.querySelectorAll('video'))v.currentTime+=2;",
+      "for(const v of document.querySelectorAll('video'))v.currentTime+=3;",
     );
     await Bun.sleep(100);
     await evaluate(reset);
@@ -751,6 +857,19 @@ try {
       `${ready} && [...document.querySelectorAll('video')].every(v=>!v.seeking&&Math.abs(v.currentTime-${targetTime})<.05)`,
     );
     await evaluate(reset);
+    if (mode === "episodes") {
+      // A seek while all cameras are playing must not let a stale timeupdate
+      // overwrite the requested target and start a second decoder seek.
+      await evaluate("document.querySelector('button[title^=Play]').click()");
+      await until(mediaPaused(false));
+      await evaluate("window.seekWhilePlaying(2.8)");
+      await until(
+        `${ready} && [...document.querySelectorAll('video')].every(v=>!v.seeking&&!v.paused&&Math.abs(v.currentTime-3.8)<.15)`,
+      );
+      await evaluate("document.querySelector('button[title^=Pause]').click()");
+      await until(mediaPaused(true));
+      await evaluate(reset);
+    }
     for (let i = 0; i < cycles; i++) {
       await evaluate(
         mode === "episodes"
@@ -778,7 +897,7 @@ try {
       await evaluate("window.toggle()");
       await until(mediaPaused(false));
       await Bun.sleep(100);
-      await evaluate("document.querySelector('video').currentTime+=2;" + reset);
+      await evaluate("document.querySelector('video').currentTime+=3;" + reset);
       await until("window.metrics.seeks.length>0 && " + ready);
       await evaluate("window.toggle()");
       await until(mediaPaused(true));

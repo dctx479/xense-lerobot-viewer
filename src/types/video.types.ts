@@ -6,6 +6,9 @@
 export interface VideoInfo {
   filename: string;
   url: string;
+  codec?: string;
+  width?: number;
+  height?: number;
   isSegmented?: boolean;
   segmentStart?: number;
   segmentEnd?: number;

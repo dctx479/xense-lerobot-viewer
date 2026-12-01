@@ -1,14 +1,28 @@
 import { randomBytes } from "node:crypto";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { resolveLocalDatasetRoot } from "@/lib/local-datasets-discovery";
+import { pythonSpawnEnv, resolvePython } from "@/lib/python-runtime";
 
 const STORE_DIR = ".xense-viewer";
 const SECRETS_DIR = "secrets";
 const TOKEN_FILE = "modelscope-token";
 const MAX_TOKEN_LENGTH = 4096;
+const CACHED_TOKEN_TIMEOUT_MS = 10_000;
+const execFileAsync = promisify(execFile);
 
-export type ModelScopeTokenSource = "viewer" | "environment" | "none";
+function expandHome(value: string): string {
+  if (value === "~") return os.homedir();
+  if (value.startsWith("~/") || value.startsWith("~\\")) {
+    return path.join(os.homedir(), value.slice(2));
+  }
+  return value;
+}
+
+export type ModelScopeTokenSource = "viewer" | "environment" | "cache" | "none";
 
 export type ResolvedModelScopeToken = {
   token: string | null;
@@ -30,6 +44,55 @@ export async function readViewerModelScopeToken(
   try {
     return trimToken(await fs.readFile(tokenPath(root), "utf8"));
   } catch {
+    return null;
+  }
+}
+
+function cachedCredentialFiles(): string[] {
+  const credentialsPath = process.env.MODELSCOPE_CREDENTIALS_PATH?.trim();
+  if (credentialsPath) {
+    return [path.join(expandHome(credentialsPath), "cookies")];
+  }
+  const home = process.env.MODELSCOPE_HOME?.trim();
+  const directory = home
+    ? path.join(expandHome(home), "credentials")
+    : path.join(os.homedir(), ".modelscope", "credentials");
+  return [path.join(directory, "cookies")];
+}
+
+/** Read the SDK's persisted login without putting the cookie in argv or logs. */
+export async function readCachedModelScopeToken(): Promise<string | null> {
+  const cookieFiles = cachedCredentialFiles();
+  let hasCachedLogin = false;
+  for (const file of cookieFiles) {
+    try {
+      await fs.access(file);
+      hasCachedLogin = true;
+      break;
+    } catch {
+      // Try the next configured location.
+    }
+  }
+  if (!hasCachedLogin) return null;
+
+  try {
+    const python = await resolvePython(["modelscope"]);
+    const script = path.join(
+      process.cwd(),
+      "scripts",
+      "modelscope_cached_token.py",
+    );
+    const { stdout } = await execFileAsync(python.bin, [script], {
+      cwd: process.cwd(),
+      env: pythonSpawnEnv(),
+      encoding: "utf8",
+      timeout: CACHED_TOKEN_TIMEOUT_MS,
+      maxBuffer: MAX_TOKEN_LENGTH * 2,
+      windowsHide: true,
+    });
+    return trimToken(stdout);
+  } catch {
+    // The ModelScope SDK is optional. An unreadable or expired login is absent.
     return null;
   }
 }
@@ -71,12 +134,16 @@ export async function clearViewerModelScopeToken(
 
 export async function resolveModelScopeToken(
   root = resolveLocalDatasetRoot(),
+  readCachedToken: () => Promise<string | null> = readCachedModelScopeToken,
 ): Promise<ResolvedModelScopeToken> {
   const viewer = await readViewerModelScopeToken(root);
   if (viewer) return { token: viewer, source: "viewer" };
 
   const environment = trimToken(process.env.MODELSCOPE_API_TOKEN);
   if (environment) return { token: environment, source: "environment" };
+
+  const cached = await readCachedToken();
+  if (cached) return { token: cached, source: "cache" };
 
   return { token: null, source: "none" };
 }

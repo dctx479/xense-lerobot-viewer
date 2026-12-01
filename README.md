@@ -24,15 +24,24 @@ timestamps and file downloads remain unchanged. Initial playback reads start at
 file. Index caching is bounded and follows file size and modification time.
 The waiting indicator distinguishes video loading from frame preparation.
 
-For four or more local streams, **Smooth playback (original quality)** offers
-an optional compatibility mode for 8-bit 4:2:0 HEVC video up to 1080p. It prepares
-pixel-lossless H.264 copies of the current episode before switching all cameras;
+H.264 and H.265/HEVC playback use the browser's native decoder. In the Episode
+and 3D Replay players, an unsupported HEVC decoder automatically prepares a
+compatible playback copy for eligible local MP4s, including single-camera
+datasets and datasets without codec metadata. Network errors do not trigger
+conversion. Preparation can be cancelled or retried; each source gets only one
+automatic attempt.
+
+Automatic and manual compatibility both support local 8-bit 4:2:0 HEVC video
+up to 1080p. **Smooth playback (original quality)** enables this mode manually,
+with any number of streams. It prepares pixel-lossless H.264 copies of the
+current episode before switching all cameras;
 the original frames remain visible during preparation, which can be cancelled.
 Models, shadows, resolution and the 3D render loop remain unchanged. Playback
 copies use an episode-local media clock; source intervals and the user timeline
 retain their original mapping. Select **Original playback** to switch back.
 
-This optional mode requires `ffmpeg` with `libx264` and `ffprobe` on the server.
+Compatibility preparation requires `ffmpeg` with `libx264` and `ffprobe` on
+the server.
 Preparation can take several minutes and the lossless copies can be much larger
 than the original files (about 3.9 GiB for the tested 92.5-second eight-camera
 episode). Copies are stored under `~/.cache/xense-viewer/lossless-video`;
@@ -48,10 +57,11 @@ If a browser tab was open against another app or an older build on the same
 host and port, close those old tabs and perform a hard refresh. The viewer has
 no `/api/workbench/shared-sync` endpoint or caller. Persistent requests to that
 path come from another client; use the browser Network panel's Initiator column
-to identify it. Do not run `bun run build` while `bun dev` is running in the
-same checkout: both write `.next/`. A failed JavaScript asset triggers at most
-one automatic recovery reload per tab, so a persistent failure reaches the error
-UI instead of repeatedly reloading while a slow compilation finishes.
+to identify it. Development artifacts live in `.next-dev/`, while production
+builds use `.next/`, so both can run from one checkout. A failed JavaScript
+asset triggers at most one automatic recovery reload per tab; persistent
+failures reach the error UI instead of repeatedly reloading while compilation
+finishes.
 
 ## Human episode inspection
 
@@ -249,10 +259,13 @@ so local datasets continue to live under `<LOCAL_DATASET_ROOT>/TacVerse`.
 The previous repository `XenseRobotics/TacVerse` is still accepted when passed
 explicitly.
 
-Or open Workbench → Configuration and save a token in the local Workbench.
-The local Workbench token takes precedence over `MODELSCOPE_API_TOKEN`; it is
-stored under `.xense-viewer/secrets/modelscope-token`, excluded by `.gitignore`,
-and is never included in the shared Workbench configuration.
+The Viewer also reuses an existing ModelScope SDK login from the local
+`~/.modelscope/credentials` cache. Or open Workbench → Configuration and save a
+token to override that login for the Viewer. Credential precedence is the local
+Workbench token, `MODELSCOPE_API_TOKEN`, then the cached SDK login. The local
+override is stored under `.xense-viewer/secrets/modelscope-token`, excluded by
+`.gitignore`, and never included in the shared Workbench configuration; clearing
+it falls back to the environment token or SDK login.
 
 ## Local dataset root
 

@@ -17,6 +17,8 @@ type Props = {
 function sourceLabel(source: ModelScopeAccount["source"], zh: boolean): string {
   if (source === "viewer") return zh ? "本机 Workbench" : "Local Workbench";
   if (source === "environment") return zh ? "环境变量" : "Environment";
+  if (source === "cache")
+    return zh ? "ModelScope SDK 缓存" : "ModelScope SDK cache";
   return zh ? "未配置" : "Not configured";
 }
 
@@ -108,8 +110,8 @@ export default function WorkbenchModelScopeCredentials({
             </h5>
             <p className="mt-1 text-[11px] text-slate-500">
               {zh
-                ? "仅保存到本机 Workbench，不写入共享配置。"
-                : "Stored only on this Workbench machine, never in shared configuration."}
+                ? "仅保存到本机 Workbench，不写入共享配置。保存后覆盖已有登录；清除后恢复使用原登录。"
+                : "Stored only on this Workbench machine. It overrides the existing login until you clear it, and is never shared."}
             </p>
           </div>
         </div>

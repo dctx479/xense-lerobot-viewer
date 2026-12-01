@@ -26,6 +26,9 @@ function reviewBuildVersion(): string {
 
 const reviewBuild = reviewBuildVersion();
 const nextConfig: NextConfig = {
+  // Keep development manifests separate from production build output so both
+  // commands can run from the same checkout without racing over `.next/`.
+  distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next",
   env: { NEXT_PUBLIC_REVIEW_BUILD: reviewBuild },
   typescript: {
     ignoreBuildErrors: true,

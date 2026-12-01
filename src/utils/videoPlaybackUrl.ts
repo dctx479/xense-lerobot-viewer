@@ -51,6 +51,7 @@ export function losslessPlaybackVideo(
   return {
     ...video,
     url,
+    codec: "h264",
     isSegmented: true,
     segmentStart: 0,
     ...(end === undefined

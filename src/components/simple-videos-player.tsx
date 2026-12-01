@@ -187,6 +187,20 @@ export const SimpleVideosPlayer = ({
   // context's version moves past this, an external seek happened and we
   // need to drive every video to the new position.
   const lastSeekVersionRef = useRef(externalSeekVersion);
+  // A native `timeupdate` from the old position can arrive after the user
+  // clicks forward/back. Do not publish that stale sample back into the page
+  // clock while the requested frames are still being decoded: doing so makes
+  // the slider jump backwards and lets a second sync pass interrupt the seek.
+  const explicitSeekRef = useRef<{
+    episodeTime: number;
+  } | null>(null);
+  // Publish the guard during the render that observes the new version as
+  // well as in the effect below. Native media events can run between React's
+  // commit and passive effects, so waiting for the effect leaves one stale
+  // timeupdate window after a button or slider seek.
+  if (videosReady && externalSeekVersion !== lastSeekVersionRef.current) {
+    explicitSeekRef.current = { episodeTime: currentTime };
+  }
 
   // Mirror firstVisibleIdx into a ref so the videos-ready effect doesn't have
   // to depend on it. If it did, hiding the first camera would tear the whole
@@ -364,6 +378,26 @@ export const SimpleVideosPlayer = ({
           }
         }
         if (index === firstVisibleIdxRef.current) {
+          const explicitSeek = explicitSeekRef.current;
+          if (explicitSeek) {
+            const requestedTime = mediaTimeFromEpisodeTime(
+              info,
+              explicitSeek.episodeTime,
+            );
+            // Keep the command latched until the primary camera has both
+            // reached the newest target and decoded data for it. Intermediate
+            // timeupdate events belong to the old seek and must not become
+            // authoritative page-clock samples.
+            if (
+              video.seeking ||
+              video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+              Math.abs(video.currentTime - requestedTime) >
+                THRESHOLDS.VIDEO_SYNC_TOLERANCE
+            ) {
+              return;
+            }
+            explicitSeekRef.current = null;
+          }
           // Clamped into the segment: the first `timeupdate` after a load or
           // an episode switch arrives while the element still sits at 0, i.e.
           // before the seek to `segmentStart` has landed. The raw difference
@@ -569,9 +603,13 @@ export const SimpleVideosPlayer = ({
   // and incorrectly classified it as a user seek — causing every camera to
   // re-seek, which itself stalled them in a feedback spiral.
   useEffect(() => {
-    if (!videosReady) return;
+    if (!videosReady) {
+      explicitSeekRef.current = null;
+      return;
+    }
     if (externalSeekVersion === lastSeekVersionRef.current) return;
     lastSeekVersionRef.current = externalSeekVersion;
+    explicitSeekRef.current = { episodeTime: currentTime };
 
     videoRefs.current.forEach((video, index) => {
       if (!video) return;
@@ -595,7 +633,15 @@ export const SimpleVideosPlayer = ({
       }
       seeker.request(targetTime);
     });
-  }, [externalSeekVersion, currentTime, videosInfo, videosReady, hiddenSet]);
+    if (firstVisibleIdx < 0) explicitSeekRef.current = null;
+  }, [
+    externalSeekVersion,
+    currentTime,
+    videosInfo,
+    videosReady,
+    hiddenSet,
+    firstVisibleIdx,
+  ]);
 
   // Drop seekers for elements that went away (episode / camera changes) and on unmount.
   useEffect(() => {

@@ -2,9 +2,12 @@
 export const REPLAY_VIDEO_SYNC = {
   CHECK_INTERVAL_MS: 250,
   DEADBAND_SECONDS: 0.05,
-  HARD_SEEK_SECONDS: 1,
-  SEEK_COOLDOWN_MS: 2000,
-  MAX_RATE_CHANGE: 0.1,
+  // A decoder seek is expensive for a multi-camera GOP and briefly blanks the
+  // tile. Let a stalled camera catch up on its existing buffer first; reserve
+  // a keyframe seek for a genuinely unrecoverable offset.
+  HARD_SEEK_SECONDS: 2.5,
+  SEEK_COOLDOWN_MS: 2500,
+  MAX_RATE_CHANGE: 0.35,
 } as const;
 
 export class ReplayVideoSynchronizer {

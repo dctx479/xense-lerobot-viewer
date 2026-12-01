@@ -29,6 +29,7 @@ export interface DatasetMetadata {
       shape: number[];
       names: string[] | Record<string, unknown> | null;
       info?: Record<string, unknown>;
+      video_info?: Record<string, unknown>;
     }
   >;
 }

@@ -8,6 +8,10 @@ import {
   videoPlaybackUrl,
   type PlaybackColor,
 } from "@/utils/videoPlaybackUrl";
+import {
+  canPrepareVideoCompatibility,
+  shouldPrepareVideoCompatibility,
+} from "@/utils/videoCompatibility";
 
 function displayedColor(video: VideoInfo): PlaybackColor | undefined {
   try {
@@ -111,9 +115,40 @@ export function useVideoCompatibility(
   const current = useRef(result);
   input.current = videos;
   current.current = result;
-  const available =
-    videos.length >= 4 &&
-    videos.some((video) => losslessPlaybackUrl(video) !== null);
+  const available = videos.some(canPrepareVideoCompatibility);
+  const automaticAttempt = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!active || !available || enabled) return;
+    const sources = input.current.filter(canPrepareVideoCompatibility);
+    const recover = (element: HTMLVideoElement) => {
+      if (automaticAttempt.current === key) return;
+      const video = sources.find(
+        (source) =>
+          source.filename === element.getAttribute("aria-label") &&
+          new URL(videoPlaybackUrl(source.url), window.location.href).href ===
+            element.src,
+      );
+      if (
+        !video ||
+        !shouldPrepareVideoCompatibility(video, element.error?.code)
+      )
+        return;
+      // Try once per episode/source. A failed conversion or a user cancelling
+      // preparation must leave an explicit retry instead of a reload loop.
+      automaticAttempt.current = key;
+      setEnabled(true);
+      setAttempt((value) => value + 1);
+    };
+    const onError = (event: Event) => {
+      if (event.target instanceof HTMLVideoElement) recover(event.target);
+    };
+    // Media errors do not bubble. Capture them and also inspect errors raised
+    // between the layout effect attaching a source and this effect subscribing.
+    document.addEventListener("error", onError, true);
+    document.querySelectorAll("video").forEach(recover);
+    return () => document.removeEventListener("error", onError, true);
+  }, [key, active, available, enabled]);
   const leaseScope = useMemo(
     () => ({
       key,
@@ -176,7 +211,7 @@ export function useVideoCompatibility(
     });
     void Promise.all(
       sources.map(async (video) => {
-        if (!losslessPlaybackUrl(video)) return video;
+        if (!canPrepareVideoCompatibility(video)) return video;
         const color = await readyDisplayColor(video, controller.signal);
         const url = losslessPlaybackUrl(video, lease, color);
         if (!url) return video;
@@ -286,11 +321,12 @@ export function useVideoCompatibility(
   return {
     phase,
     done: result.key === key ? result.done : 0,
-    total: videos.length,
+    total: videos.filter(canPrepareVideoCompatibility).length,
     available,
     videos:
       enabled && result.key === key && result.videos ? result.videos : videos,
     toggle: () => {
+      automaticAttempt.current = key;
       if (enabled && (phase === "compatible" || phase === "preparing"))
         setEnabled(false);
       else {

@@ -16,6 +16,7 @@ import {
 } from "@/utils/videoFramePresentation";
 import { FaRedo } from "react-icons/fa";
 import { videoPlaybackUrl } from "@/utils/videoPlaybackUrl";
+import { videoCodecLabel, videoResolutionLabel } from "@/utils/videoFormat";
 
 const INITIAL_STATE: VideoFrameState = {
   phase: "loading",
@@ -49,6 +50,7 @@ export const FirstFrameVideo = memo(function FirstFrameVideo({
   const targetRef = useRef(targetSeconds);
   targetRef.current = targetSeconds;
   const [state, setState] = useState(INITIAL_STATE);
+  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
   const setVideoRef = useCallback(
     (element: HTMLVideoElement | null) => {
       videoRef.current = element;
@@ -56,6 +58,10 @@ export const FirstFrameVideo = memo(function FirstFrameVideo({
     },
     [onVideoElement],
   );
+  const codec = videoCodecLabel(video.codec);
+  const resolution =
+    videoResolutionLabel(dimensions.width, dimensions.height) ??
+    videoResolutionLabel(video.width, video.height);
 
   useLayoutEffect(() => {
     const element = videoRef.current;
@@ -96,13 +102,25 @@ export const FirstFrameVideo = memo(function FirstFrameVideo({
         aria-label={video.filename}
         className={`absolute inset-0 h-full w-full object-contain ${state.phase === "ready" ? "visible" : "invisible"}`}
         disablePictureInPicture
-        onLoadedMetadata={onLoadedMetadata}
+        onLoadedMetadata={(event) => {
+          const element = event.currentTarget;
+          setDimensions({
+            width: element.videoWidth,
+            height: element.videoHeight,
+          });
+          onLoadedMetadata?.();
+        }}
         muted
         playsInline
         preload="auto"
       >
         {t("player.noVideoTag")}
       </video>
+      <span className="pointer-events-none absolute bottom-1 right-1 z-[5] rounded-sm border border-white/10 bg-black/75 px-1.5 py-0.5 font-mono text-[9px] leading-tight text-white/90 shadow-sm">
+        {codec ?? t("player.codecUnknown")}
+        {" · "}
+        {resolution ?? t("player.resolutionUnknown")}
+      </span>
       {state.phase !== "ready" && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--surface-1)]">
           {state.phase === "error" ? (

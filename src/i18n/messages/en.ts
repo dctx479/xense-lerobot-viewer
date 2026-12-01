@@ -617,6 +617,8 @@ export const en = {
   "player.noVideoTag": "Your browser does not support the video tag.",
   "player.decodingVideoFrame": "Decoding frame",
   "player.loadingVideoFrame": "Loading video",
+  "player.codecUnknown": "Codec unknown",
+  "player.resolutionUnknown": "Resolution unknown",
   "player.smoothPlayback": "Smooth playback (original quality)",
   "player.originalPlayback": "Original playback",
   "player.compatibilityActive": "Smooth playback enabled",

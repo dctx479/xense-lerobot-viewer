@@ -7,6 +7,7 @@ import { POST } from "@/app/api/modelscope/catalog/route";
 
 let root: string;
 const previousRoot = process.env.LOCAL_DATASET_ROOT;
+const previousCredentialsPath = process.env.MODELSCOPE_CREDENTIALS_PATH;
 const originalFetch = globalThis.fetch;
 let requestedUrls: string[] = [];
 let requestedHeaders: Headers[] = [];
@@ -28,6 +29,7 @@ function expireRequestTimeouts() {
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "modelscope-catalog-route-"));
   process.env.LOCAL_DATASET_ROOT = root;
+  process.env.MODELSCOPE_CREDENTIALS_PATH = path.join(root, "modelscope-cache");
   requestedUrls = [];
   requestedHeaders = [];
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
@@ -158,6 +160,9 @@ afterEach(async () => {
   globalThis.fetch = originalFetch;
   if (previousRoot === undefined) delete process.env.LOCAL_DATASET_ROOT;
   else process.env.LOCAL_DATASET_ROOT = previousRoot;
+  if (previousCredentialsPath === undefined)
+    delete process.env.MODELSCOPE_CREDENTIALS_PATH;
+  else process.env.MODELSCOPE_CREDENTIALS_PATH = previousCredentialsPath;
   await fs.rm(root, { recursive: true, force: true });
 });
 
