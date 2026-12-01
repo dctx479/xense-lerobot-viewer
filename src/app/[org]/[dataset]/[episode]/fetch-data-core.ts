@@ -108,7 +108,20 @@ export function isChartableNumericFeature(feature: {
 }): boolean {
   return (
     CHARTABLE_NUMERIC_DTYPES.has(feature.dtype.toLowerCase()) &&
-    feature.shape.length === 1
+    feature.shape.length === 1 &&
+    !isWideArrayFeature(feature)
+  );
+}
+
+/** Dense numeric arrays are not channel series; see CHART_CONFIG.MAX_FEATURE_DIMS. */
+export function isWideArrayFeature(feature: {
+  dtype: string;
+  shape: number[];
+}): boolean {
+  return (
+    CHARTABLE_NUMERIC_DTYPES.has(feature.dtype.toLowerCase()) &&
+    feature.shape.length === 1 &&
+    (feature.shape[0] ?? 0) > CHART_CONFIG.MAX_FEATURE_DIMS
   );
 }
 
@@ -969,8 +982,9 @@ async function getEpisodeDataV2(
   const ignoredColumns = Object.entries(info.features)
     .filter(
       ([, value]) =>
-        CHARTABLE_NUMERIC_DTYPES.has(value.dtype.toLowerCase()) &&
-        value.shape.length > 1,
+        (CHARTABLE_NUMERIC_DTYPES.has(value.dtype.toLowerCase()) &&
+          value.shape.length > 1) ||
+        isWideArrayFeature(value),
     )
     .map(([key]) => key);
 
@@ -1123,7 +1137,11 @@ async function loadEpisodeDataV3(
               "bool",
               "boolean",
             ].includes(dtype);
-            return isNumericOrBool && feature.shape.length <= 1;
+            return (
+              isNumericOrBool &&
+              feature.shape.length <= 1 &&
+              !isWideArrayFeature(feature)
+            );
           })
           .map(([key]) => key),
       ]),
@@ -1475,8 +1493,9 @@ export function processEpisodeDataForCharts(
     ...Object.entries(info.features)
       .filter(
         ([, value]) =>
-          CHARTABLE_NUMERIC_DTYPES.has(value.dtype.toLowerCase()) &&
-          value.shape.length > 2, // Only ignore 3D+ data
+          (CHARTABLE_NUMERIC_DTYPES.has(value.dtype.toLowerCase()) &&
+            value.shape.length > 2) ||
+          isWideArrayFeature(value),
       )
       .map(([key]) => key),
     ...excludedColumns, // Also include the manually excluded columns
@@ -1503,6 +1522,17 @@ export function processEpisodeDataForCharts(
     flatChartData: sampledChartData,
     ignoredColumns,
   };
+}
+
+/** Depth metadata can be stored by current or older LeRobot writers. */
+function isDepthMapFeature(feature: {
+  info?: Record<string, unknown>;
+  video_info?: Record<string, unknown>;
+}): boolean {
+  return (
+    feature.info?.["video.is_depth_map"] === true ||
+    feature.video_info?.["video.is_depth_map"] === true
+  );
 }
 
 // Video info extraction with segmentation for v3.0
@@ -1557,12 +1587,16 @@ function extractVideoInfoV3WithSegmentation(
       bigIntToNumber(chunkIndex, 0),
       bigIntToNumber(fileIndex, 0),
     );
-    const fullUrl = buildVersionedUrl(repoId, version, videoPath);
+    const depthPreview = isDepthMapFeature(feature);
+    const fullUrl =
+      buildVersionedUrl(repoId, version, videoPath) +
+      (depthPreview ? "?preview=depth" : "");
 
     return {
       filename: videoKey,
       url: fullUrl,
       ...videoFormatFromFeature(feature),
+      ...(depthPreview ? { codec: "h264" } : {}),
       // Enable segmentation with timestamps from metadata
       isSegmented: true,
       segmentStart: startNum,

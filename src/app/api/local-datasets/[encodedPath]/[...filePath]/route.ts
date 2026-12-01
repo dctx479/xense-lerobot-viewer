@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import path from "node:path";
-import { statDatasetFile } from "@/lib/local-dataset-paths";
+import fs from "node:fs/promises";
+import { resolveDatasetRoot, statDatasetFile } from "@/lib/local-dataset-paths";
+import { ensureDepthPreview } from "@/lib/depth-preview";
 import { createFileResponse } from "@/lib/file-response";
 import { getLosslessPlaybackFile } from "@/lib/lossless-video-cache";
 import type { LocalFileStat } from "@/lib/local-dataset-paths";
@@ -96,7 +98,24 @@ function buildCommonHeaders(filePath: string, size: number): Headers {
   return headers;
 }
 
-async function playbackFile(req: NextRequest, source: LocalFileStat) {
+async function playbackFile(
+  req: NextRequest,
+  source: LocalFileStat,
+  encodedPath: string,
+  filePath: string[],
+) {
+  if (req.nextUrl.searchParams.get("preview") === "depth") {
+    const absolutePath = await ensureDepthPreview({
+      ...source,
+      datasetRoot: resolveDatasetRoot(encodedPath) ?? "",
+      videoKey: filePath[0] === "videos" ? (filePath[1] ?? "") : "",
+    });
+    const stat = await fs.stat(absolutePath);
+    return {
+      file: { absolutePath, size: Number(stat.size), mtimeMs: stat.mtimeMs },
+      converted: false,
+    };
+  }
   if (
     req.nextUrl.searchParams.get("compat") !== "lossless-h264" ||
     path.extname(source.absolutePath).toLowerCase() !== ".mp4"
@@ -145,7 +164,7 @@ export async function GET(
   if (!source) return new Response("Not found", { status: 404 });
   let playback;
   try {
-    playback = await playbackFile(req, source);
+    playback = await playbackFile(req, source, encodedPath, filePath);
   } catch {
     return new Response(
       req.signal.aborted ? null : "Unable to prepare compatible playback",
@@ -243,7 +262,7 @@ export async function HEAD(
   if (!source) return new Response(null, { status: 404 });
   let playback;
   try {
-    playback = await playbackFile(req, source);
+    playback = await playbackFile(req, source, encodedPath, filePath);
   } catch {
     return new Response(
       req.signal.aborted ? null : "Unable to prepare compatible playback",
